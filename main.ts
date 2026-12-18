@@ -6,7 +6,7 @@
 // screenshots/ into $MAKEFUN_OUTPUT_DIR (default /output), then builds the
 // judging dossier with the vendored make.fun library under this bounty's
 // caps. Deterministic: two runs produce byte-identical output.
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildDossier } from './vendor/makefun-game.ts';
@@ -79,10 +79,26 @@ for (const file of gameFiles) {
 }
 
 // --- stage game/ + screenshots/ deterministically -------------------------
-rmSync(outputDir, { recursive: true, force: true });
+// The grader's /output is a root-owned mount: removing the directory itself
+// fails with EACCES, so clear only the entries inside it.
 mkdirSync(outputDir, { recursive: true });
+for (const name of readdirSync(outputDir)) {
+  rmSync(join(outputDir, name), { recursive: true, force: true });
+}
 cpSync(gameDir, join(outputDir, 'game'), { recursive: true });
 cpSync(join(root, 'screenshots'), join(outputDir, 'screenshots'), { recursive: true });
+// cpSync preserves source modes; the grader's /bot copy may be read-only, so
+// normalise staged files/dirs to readable modes.
+function makeReadable(dir: string): void {
+  chmodSync(dir, 0o755);
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) makeReadable(path);
+    else chmodSync(path, 0o644);
+  }
+}
+makeReadable(join(outputDir, 'game'));
+makeReadable(join(outputDir, 'screenshots'));
 
 // --- dossier under the bounty caps -----------------------------------------
 const dossier = buildDossier(outputDir, CAPS);
@@ -90,4 +106,5 @@ if (dossier.length > DOSSIER_TOTAL_CAP) {
   fail(`dossier is ${dossier.length} bytes, over the ${DOSSIER_TOTAL_CAP} total cap`);
 }
 writeFileSync(join(outputDir, 'dossier.json'), dossier);
+chmodSync(join(outputDir, 'dossier.json'), 0o644);
 console.log(`angin-musim: staged ${gameFiles.length} game files, ${shots.length} screenshots, dossier ${dossier.length} bytes -> ${outputDir}`);
